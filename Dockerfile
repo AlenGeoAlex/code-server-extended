@@ -17,11 +17,11 @@ RUN apt update && apt install -y \
 # Python + Jupyter
 # -------------------------
 RUN apt install -y python3 python3-pip python3-venv \
-    && pip3 install --no-cache-dir \
+    && pip3 install --no-cache-dir --break-system-packages \
        jupyter \
        notebook \
        ipykernel \
-    && python3 -m ipykernel install --system
+    && python3 -m ipykernel install --sys-prefix
 
 # -------------------------
 # Java (OpenJDK 17 LTS)
