@@ -3,7 +3,7 @@ FROM lscr.io/linuxserver/code-server:latest
 USER root
 
 # -------------------------
-# Base utilities + Python + Java + .NET in one layer
+# Base utilities + Python + Java
 # -------------------------
 RUN apt update && apt install -y --no-install-recommends \
     curl git wget unzip \
@@ -15,31 +15,46 @@ RUN apt update && apt install -y --no-install-recommends \
     && pip3 install --no-cache-dir --break-system-packages \
        jupyter notebook ipykernel \
     && python3 -m ipykernel install --sys-prefix \
-    # .NET
-    && wget -q https://packages.microsoft.com/config/debian/12/packages-microsoft-prod.deb -O msprod.deb \
-    && dpkg -i msprod.deb && rm msprod.deb \
-    && apt update && apt install -y --no-install-recommends dotnet-sdk-8.0 \
-    # C# REPL
-    && dotnet tool install csharprepl --tool-path /usr/local/bin \
-    # Cleanup
-    && apt remove -y software-properties-common wget \
+    && apt remove -y software-properties-common \
     && apt autoremove -y \
     && apt clean \
     && rm -rf \
        /var/lib/apt/lists/* \
        /tmp/* \
-       /root/.dotnet/tools \
-       /root/.nuget \
        /usr/share/doc \
        /usr/share/man \
-       /usr/share/locale \
-       /usr/lib/jvm/java-17-openjdk-amd64/lib/src.zip
+       /usr/share/locale
 
 # -------------------------
 # Java ENV
 # -------------------------
 ENV JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64
 ENV PATH="${JAVA_HOME}/bin:${PATH}"
+
+# -------------------------
+# .NET SDK
+# -------------------------
+RUN wget -q https://packages.microsoft.com/config/debian/12/packages-microsoft-prod.deb -O msprod.deb \
+    && dpkg -i msprod.deb && rm msprod.deb \
+    && apt update && apt install -y --no-install-recommends dotnet-sdk-8.0 \
+    && apt clean \
+    && rm -rf /var/lib/apt/lists/*
+
+# -------------------------
+# C# REPL — use global install into controlled HOME
+# csharprepl has a bug with --tool-path on SDK 8+
+# -------------------------
+ENV DOTNET_TOOLS=/usr/local/dotnet-tools
+ENV PATH="${DOTNET_TOOLS}:${PATH}"
+ENV DOTNET_CLI_TELEMETRY_OPTOUT=1
+
+RUN DOTNET_TOOLS_HOME=/tmp/dotnet-home \
+    && mkdir -p $DOTNET_TOOLS_HOME \
+    && HOME=$DOTNET_TOOLS_HOME dotnet tool install -g csharprepl \
+    && mkdir -p ${DOTNET_TOOLS} \
+    && cp -r $DOTNET_TOOLS_HOME/.dotnet/tools/. ${DOTNET_TOOLS}/ \
+    && rm -rf $DOTNET_TOOLS_HOME /tmp/* \
+    && rm -rf /usr/share/doc /usr/share/man
 
 # -------------------------
 # Node.js via NVM
@@ -53,22 +68,21 @@ RUN mkdir -p ${NVM_DIR} \
     && nvm install ${NODE_VERSION} \
     && nvm alias default ${NODE_VERSION} \
     && npm install -g nodemon typescript ts-node \
-    # Symlink so tools work without sourcing NVM
+    && nvm cache clear \
+    && rm -rf /tmp/* ${NVM_DIR}/.cache
+
+# Make NVM available to all shells + symlinks
+RUN echo 'export NVM_DIR=/usr/local/nvm'                        >> /etc/bash.bashrc \
+    && echo '[ -s "$NVM_DIR/nvm.sh" ] && . "$NVM_DIR/nvm.sh"'  >> /etc/bash.bashrc \
+    && echo 'export NVM_DIR=/usr/local/nvm'                     >> /etc/profile \
+    && echo '[ -s "$NVM_DIR/nvm.sh" ] && . "$NVM_DIR/nvm.sh"'  >> /etc/profile \
+    && . ${NVM_DIR}/nvm.sh \
     && ln -sf $(nvm which default) /usr/local/bin/node \
     && ln -sf $(dirname $(nvm which default))/npm /usr/local/bin/npm \
     && ln -sf $(dirname $(nvm which default))/npx /usr/local/bin/npx \
     && ln -sf $(dirname $(nvm which default))/nodemon /usr/local/bin/nodemon \
     && ln -sf $(dirname $(nvm which default))/ts-node /usr/local/bin/ts-node \
-    && ln -sf $(dirname $(nvm which default))/tsc /usr/local/bin/tsc \
-    # Clean NVM cache
-    && nvm cache clear \
-    && rm -rf /tmp/* ${NVM_DIR}/.cache
-
-# Make NVM available to all shells
-RUN echo 'export NVM_DIR=/usr/local/nvm'                        >> /etc/bash.bashrc \
-    && echo '[ -s "$NVM_DIR/nvm.sh" ] && . "$NVM_DIR/nvm.sh"'  >> /etc/bash.bashrc \
-    && echo 'export NVM_DIR=/usr/local/nvm'                     >> /etc/profile \
-    && echo '[ -s "$NVM_DIR/nvm.sh" ] && . "$NVM_DIR/nvm.sh"'  >> /etc/profile
+    && ln -sf $(dirname $(nvm which default))/tsc /usr/local/bin/tsc
 
 # -------------------------
 # Filesystem hardening
