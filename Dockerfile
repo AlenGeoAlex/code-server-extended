@@ -25,9 +25,9 @@ RUN apt install -y python3 python3-pip python3-venv \
 
 # -------------------------
 # Java (OpenJDK 17 LTS)
+# jshell REPL is built-in — no extra install needed
 # -------------------------
 RUN apt install -y openjdk-17-jdk
-
 ENV JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64
 ENV PATH="${JAVA_HOME}/bin:${PATH}"
 
@@ -35,17 +35,21 @@ ENV PATH="${JAVA_HOME}/bin:${PATH}"
 # Node.js via NVM
 # -------------------------
 ENV NVM_DIR=/usr/local/nvm
-RUN mkdir -p ${NVM_DIR}
+ENV NODE_VERSION=lts/iron
 
-RUN curl -o- https://raw.githubusercontent.com/nvm-sh/nvm/v0.40.3/install.sh | bash
-
-RUN . ${NVM_DIR}/nvm.sh \
-    && nvm install --lts \
-    && nvm alias default lts/* \
+RUN mkdir -p ${NVM_DIR} \
+    && curl -o- https://raw.githubusercontent.com/nvm-sh/nvm/v0.40.3/install.sh | bash \
+    && . ${NVM_DIR}/nvm.sh \
+    && nvm install ${NODE_VERSION} \
+    && nvm alias default ${NODE_VERSION} \
     && npm install -g nodemon typescript ts-node
 
-# Making Node available to non-login shells
-ENV PATH="${NVM_DIR}/versions/node/$(ls ${NVM_DIR}/versions/node | head -n 1)/bin:${PATH}"
+# Fix PATH for Node — resolve symlink at build time
+RUN NODE_BIN=$(. ${NVM_DIR}/nvm.sh && nvm which default | xargs dirname) \
+    && echo "export PATH=${NODE_BIN}:\$PATH" >> /etc/profile.d/nvm.sh \
+    && ln -sf $(. ${NVM_DIR}/nvm.sh && nvm which default) /usr/local/bin/node \
+    && ln -sf $(dirname $(. ${NVM_DIR}/nvm.sh && nvm which default))/npm /usr/local/bin/npm \
+    && ln -sf $(dirname $(. ${NVM_DIR}/nvm.sh && nvm which default))/npx /usr/local/bin/npx
 
 # -------------------------
 # .NET SDK (C#)
@@ -57,9 +61,15 @@ RUN wget https://packages.microsoft.com/config/debian/12/packages-microsoft-prod
 RUN apt update && apt install -y dotnet-sdk-8.0
 
 # -------------------------
+# C# REPL (csharprepl) — must be BEFORE filesystem hardening
+# -------------------------
+RUN dotnet tool install -g csharprepl --tool-path /usr/local/bin
+
+# -------------------------
 # Filesystem hardening
 # -------------------------
 RUN chmod -R 555 /usr /bin /lib /lib64 || true
+
 RUN mkdir -p /home/coder/workspace \
     && chown -R abc:abc /home/coder/workspace \
     && chmod 700 /home/coder/workspace
