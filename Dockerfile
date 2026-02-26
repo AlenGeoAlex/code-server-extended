@@ -1,33 +1,43 @@
 FROM lscr.io/linuxserver/code-server:latest
 
-# -------------------------------------------------
-# Install languages as root (build time only)
-# -------------------------------------------------
 USER root
 
-# Base utilities
-RUN apt update && apt install -y \
+# -------------------------
+# Base utilities + Python + Java + .NET in one layer
+# -------------------------
+RUN apt update && apt install -y --no-install-recommends \
     curl git wget unzip \
     build-essential \
     ca-certificates \
     software-properties-common \
-    && apt clean
-
-# -------------------------
-# Python + Jupyter
-# -------------------------
-RUN apt install -y python3 python3-pip python3-venv \
+    python3 python3-pip python3-venv \
+    openjdk-17-jdk-headless \
     && pip3 install --no-cache-dir --break-system-packages \
-       jupyter \
-       notebook \
-       ipykernel \
-    && python3 -m ipykernel install --sys-prefix
+       jupyter notebook ipykernel \
+    && python3 -m ipykernel install --sys-prefix \
+    # .NET
+    && wget -q https://packages.microsoft.com/config/debian/12/packages-microsoft-prod.deb -O msprod.deb \
+    && dpkg -i msprod.deb && rm msprod.deb \
+    && apt update && apt install -y --no-install-recommends dotnet-sdk-8.0 \
+    # C# REPL
+    && dotnet tool install csharprepl --tool-path /usr/local/bin \
+    # Cleanup
+    && apt remove -y software-properties-common wget \
+    && apt autoremove -y \
+    && apt clean \
+    && rm -rf \
+       /var/lib/apt/lists/* \
+       /tmp/* \
+       /root/.dotnet/tools \
+       /root/.nuget \
+       /usr/share/doc \
+       /usr/share/man \
+       /usr/share/locale \
+       /usr/lib/jvm/java-17-openjdk-amd64/lib/src.zip
 
 # -------------------------
-# Java (OpenJDK 17 LTS)
-# jshell REPL is built-in — no extra install needed
+# Java ENV
 # -------------------------
-RUN apt install -y openjdk-17-jdk
 ENV JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64
 ENV PATH="${JAVA_HOME}/bin:${PATH}"
 
@@ -42,28 +52,23 @@ RUN mkdir -p ${NVM_DIR} \
     && . ${NVM_DIR}/nvm.sh \
     && nvm install ${NODE_VERSION} \
     && nvm alias default ${NODE_VERSION} \
-    && npm install -g nodemon typescript ts-node
+    && npm install -g nodemon typescript ts-node \
+    # Symlink so tools work without sourcing NVM
+    && ln -sf $(nvm which default) /usr/local/bin/node \
+    && ln -sf $(dirname $(nvm which default))/npm /usr/local/bin/npm \
+    && ln -sf $(dirname $(nvm which default))/npx /usr/local/bin/npx \
+    && ln -sf $(dirname $(nvm which default))/nodemon /usr/local/bin/nodemon \
+    && ln -sf $(dirname $(nvm which default))/ts-node /usr/local/bin/ts-node \
+    && ln -sf $(dirname $(nvm which default))/tsc /usr/local/bin/tsc \
+    # Clean NVM cache
+    && nvm cache clear \
+    && rm -rf /tmp/* ${NVM_DIR}/.cache
 
-# Fix PATH for Node — resolve symlink at build time
-RUN NODE_BIN=$(. ${NVM_DIR}/nvm.sh && nvm which default | xargs dirname) \
-    && echo "export PATH=${NODE_BIN}:\$PATH" >> /etc/profile.d/nvm.sh \
-    && ln -sf $(. ${NVM_DIR}/nvm.sh && nvm which default) /usr/local/bin/node \
-    && ln -sf $(dirname $(. ${NVM_DIR}/nvm.sh && nvm which default))/npm /usr/local/bin/npm \
-    && ln -sf $(dirname $(. ${NVM_DIR}/nvm.sh && nvm which default))/npx /usr/local/bin/npx
-
-# -------------------------
-# .NET SDK (C#)
-# -------------------------
-RUN wget https://packages.microsoft.com/config/debian/12/packages-microsoft-prod.deb -O msprod.deb \
-    && dpkg -i msprod.deb \
-    && rm msprod.deb
-
-RUN apt update && apt install -y dotnet-sdk-8.0
-
-# -------------------------
-# C# REPL (csharprepl) — must be BEFORE filesystem hardening
-# -------------------------
-RUN dotnet tool install -g csharprepl --tool-path /usr/local/bin
+# Make NVM available to all shells
+RUN echo 'export NVM_DIR=/usr/local/nvm'                        >> /etc/bash.bashrc \
+    && echo '[ -s "$NVM_DIR/nvm.sh" ] && . "$NVM_DIR/nvm.sh"'  >> /etc/bash.bashrc \
+    && echo 'export NVM_DIR=/usr/local/nvm'                     >> /etc/profile \
+    && echo '[ -s "$NVM_DIR/nvm.sh" ] && . "$NVM_DIR/nvm.sh"'  >> /etc/profile
 
 # -------------------------
 # Filesystem hardening
@@ -71,7 +76,7 @@ RUN dotnet tool install -g csharprepl --tool-path /usr/local/bin
 RUN chmod -R 555 /usr /bin /lib /lib64 || true
 
 RUN mkdir -p /home/coder/workspace \
-    && chown -R abc:abc /home/coder/workspace \
+    && chown -R 911:911 /home/coder/workspace \
     && chmod 700 /home/coder/workspace
 
 USER abc
